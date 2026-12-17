@@ -1,0 +1,274 @@
+#include <algorithm>
+#include <cmath>
+#include <compare>
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <memory>
+#include <ranges>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+template<class T, class Comp = std::less<>>
+class SortedMultiset {
+    template<class, class> friend class SortedMultiset;
+    // バケット数を K とし、max(32, SCALE * K / sizeof(T)) 要素を超えたら二分する。
+    static constexpr std::size_t MIN_LIMIT = 32, SCALE = 4;
+    using V = std::vector<T>;
+    struct Bucket {
+        V v;
+        [[no_unique_address]] std::conditional_t<std::is_arithmetic_v<T>, T, std::monostate> hi{};
+        void refresh() { if constexpr (std::is_arithmetic_v<T>) hi = v.back(); }
+        decltype(auto) last() const {
+            if constexpr (std::is_arithmetic_v<T>) return hi;
+            else return v.back();
+        }
+    };
+    [[no_unique_address]] Comp cmp;
+    std::vector<Bucket> a;
+    int n = 0;
+
+    void build(V v) {
+        a.clear();
+        n = std::ssize(v);
+        auto b = std::max(MIN_LIMIT, std::size_t(std::sqrt(n * SCALE / sizeof(T))));
+        for (auto part : v | std::views::as_rvalue | std::views::chunk(b))
+            a.push_back({std::ranges::to<V>(part)});
+        for (auto& bucket : a) bucket.refresh();
+    }
+    auto keys() { return a | std::views::transform(&Bucket::v) | std::views::join; }
+public:
+    using key_type = T;
+    using value_type = T;
+    using key_compare = Comp;
+    using value_compare = Comp;
+    using size_type = std::size_t;
+    using difference_type = int;
+    // ++, --, * は O(1)。ジャンプと差は通過するバケット数に比例。
+    struct iterator {
+        using value_type = T;
+        using difference_type = int;
+        using iterator_category = std::random_access_iterator_tag;
+        const SortedMultiset* s{};
+        int i{}, j{};
+        auto operator<=>(const iterator&) const = default;
+        const T& operator*() const {
+            if constexpr (std::same_as<T, bool>) {
+                static constexpr bool v[]{false,true};
+                return v[s->a[i].v[j]];
+            } else return s->a[i].v[j];
+        }
+        const T* operator->() const { return std::addressof(**this); }
+        const T& operator[](int k) const { return *(*this + k); }
+        iterator& operator++() {
+            if (++j == std::ssize(s->a[i].v)) ++i, j = 0;
+            return *this;
+        }
+        iterator& operator--() {
+            if (--j < 0) j = std::ssize(s->a[--i].v) - 1;
+            return *this;
+        }
+        iterator operator++(int) { auto t = *this; ++*this; return t; }
+        iterator operator--(int) { auto t = *this; --*this; return t; }
+        iterator& operator+=(int k) {
+            j += k;
+            while (j < 0) j += std::ssize(s->a[--i].v);
+            while (i < std::ssize(s->a) && j >= std::ssize(s->a[i].v)) j -= std::ssize(s->a[i++].v);
+            return *this;
+        }
+        iterator& operator-=(int k) { return *this += -k; }
+        iterator operator+(int k) const { auto t = *this; return t += k; }
+        iterator operator-(int k) const { return *this + -k; }
+        friend iterator operator+(int k, iterator it) { return it += k; }
+        int operator-(iterator t) const {
+            if (i < t.i) return -(t - *this);
+            if (i && !t.i && i == std::ssize(s->a)) return s->n - t.j;
+            int d = j - t.j;
+            for (int h = t.i; h < i; ++h) d += std::ssize(s->a[h].v);
+            return d;
+        }
+    };
+    using const_iterator = iterator;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = reverse_iterator;
+
+    SortedMultiset() = default;
+    explicit SortedMultiset(Comp c) : cmp(std::move(c)) {}
+    SortedMultiset(const SortedMultiset&) = default;
+    SortedMultiset(SortedMultiset&& s) noexcept(std::is_nothrow_move_constructible_v<Comp>)
+        : cmp(std::move(s.cmp)), a(std::move(s.a)), n(std::exchange(s.n, 0)) {}
+    SortedMultiset& operator=(SortedMultiset s) noexcept(std::is_nothrow_swappable_v<Comp>) {
+        using std::swap;
+        swap(cmp, s.cmp);
+        a.swap(s.a);
+        std::swap(n, s.n);
+        return *this;
+    }
+    template<std::ranges::input_range R> requires (!std::same_as<std::remove_cvref_t<R>, SortedMultiset>)
+    explicit SortedMultiset(R&& r, Comp c = {}) : cmp(c) {
+        auto v = std::ranges::to<V>(std::forward<R>(r));
+        if (!std::ranges::is_sorted(v, cmp)) std::ranges::stable_sort(v, cmp);
+        build(std::move(v));
+    }
+    template<std::input_iterator I, std::sentinel_for<I> S>
+    SortedMultiset(I first, S last, Comp c = {}) : SortedMultiset(std::ranges::subrange(std::move(first), last), c) {}
+    SortedMultiset(std::initializer_list<T> v, Comp c = {}) : SortedMultiset(std::views::all(v), c) {}
+
+    size_type size() const { return n; }
+    bool empty() const { return !n; }
+    void clear() { a.clear(); n = 0; }
+    Comp key_comp() const { return cmp; }
+    Comp value_comp() const { return cmp; }
+    iterator begin() const { return {this, 0, 0}; }
+    iterator end() const { return {this, int(a.size()), 0}; }
+    iterator cbegin() const { return begin(); }
+    iterator cend() const { return end(); }
+    reverse_iterator rbegin() const { return reverse_iterator(end()); }
+    reverse_iterator rend() const { return reverse_iterator(begin()); }
+    reverse_iterator crbegin() const { return rbegin(); }
+    reverse_iterator crend() const { return rend(); }
+    const T& front() const { return *begin(); }
+    const T& back() const { return *rbegin(); }
+    bool operator==(const SortedMultiset& s) const { return std::ranges::equal(*this, s); }
+
+    iterator nth(size_type k) const {
+        if (k >= size()) return end();
+        return k < size()/2 ? begin() + int(k) : end() - int(size()-k);
+    }
+    const T& operator[](size_type k) const { return *nth(k); }
+private:
+    iterator bound(const T& x, auto search) const {
+        auto b = search(a, x, cmp, &Bucket::last);
+        if (b == a.end()) return end();
+        return {this, int(b-a.begin()), int(search(b->v, x, cmp)-b->v.begin())};
+    }
+public:
+    iterator lower_bound(const T& x) const { return bound(x, std::ranges::lower_bound); }
+    iterator upper_bound(const T& x) const { return bound(x, std::ranges::upper_bound); }
+    std::pair<iterator, iterator> equal_range(const T& x) const {
+        auto l = lower_bound(x);
+        if (l == end() || cmp(x, *l)) return {l, l};
+        auto r = std::next(l);
+        if (r != end() && !cmp(x, *r)) r = upper_bound(x);
+        return {l, r};
+    }
+    iterator find(const T& x) const {
+        auto t = lower_bound(x);
+        return t != end() && cmp(x, *t) ? end() : t;
+    }
+    bool contains(const T& x) const { return find(x) != end(); }
+    size_type count(const T& x) const {
+        auto [l, r] = equal_range(x);
+        return r - l;
+    }
+
+private:
+    iterator put(iterator t, T&& x) {
+        if (a.empty()) a.emplace_back();
+        else if (!t.j && t.i) t.j = std::ssize(a[--t.i].v);
+        auto& v = a[t.i].v;
+        v.insert(v.begin()+t.j, std::move(x));
+        ++n;
+        if (v.size() > std::max(MIN_LIMIT, a.size() * SCALE / sizeof(T))) {
+            int h = std::ssize(v)/2;
+            auto tail = v | std::views::drop(h) | std::views::as_rvalue | std::ranges::to<V>();
+            v.erase(v.begin()+h, v.end());
+            a.insert(a.begin()+t.i+1, Bucket{std::move(tail)});
+            a[t.i].refresh();
+            a[t.i+1].refresh();
+            if (t.j >= h) ++t.i, t.j -= h;
+        } else a[t.i].refresh();
+        return t;
+    }
+public:
+    // ヒントなしの挿入では同値な要素の末尾に追加する。
+    iterator insert(T x) { return put(upper_bound(x), std::move(x)); }
+    iterator insert(iterator pos, T x) {
+        if (pos != end() && cmp(*pos, x)) pos = lower_bound(x);
+        else if (pos != begin() && cmp(x, *std::prev(pos))) pos = upper_bound(x);
+        return put(pos, std::move(x));
+    }
+    auto emplace(auto&&... x) { return insert(T(std::forward<decltype(x)>(x)...)); }
+    auto emplace_hint(iterator pos, auto&&... x) { return insert(pos, T(std::forward<decltype(x)>(x)...)); }
+    template<std::input_iterator I, std::sentinel_for<I> S>
+    void insert(I first, S last) { for (; first != last; ++first) insert(*first); }
+    void insert_range(std::ranges::input_range auto&& r) { insert(std::ranges::begin(r), std::ranges::end(r)); }
+    void insert(std::initializer_list<T> v) { insert_range(v); }
+
+    // 同値な要素は移動先のものが先。移動元は空になる。
+    template<class C> void merge(SortedMultiset<T,C>& src) {
+        if (src.empty()) return;
+        if constexpr (std::same_as<C,Comp>) { if (this == &src) return; }
+        bool by_key = src.size() <= a.size();
+        if constexpr (std::same_as<C,Comp> && std::is_empty_v<C>) {
+            if (empty()) { a.swap(src.a); std::swap(n, src.n); return; }
+        } else by_key = by_key || !std::ranges::is_sorted(src, cmp);
+        if (by_key) {
+            for (auto&& x : src.keys()) insert(std::move(x));
+        } else {
+            V v;
+            v.reserve(size() + src.size());
+            std::ranges::merge(keys() | std::views::as_rvalue, src.keys() | std::views::as_rvalue, std::back_inserter(v), cmp);
+            build(std::move(v));
+        }
+        src.clear();
+    }
+    template<class C> void merge(SortedMultiset<T,C>&& src) { merge(src); }
+
+private:
+    iterator cut(iterator t, int stop) {
+        auto& v = a[t.i].v;
+        v.erase(v.begin()+t.j, v.begin()+stop);
+        n -= stop - t.j;
+        if (v.empty()) a.erase(a.begin()+t.i);
+        else {
+            a[t.i].refresh();
+            if (t.j == std::ssize(v)) ++t.i, t.j = 0;
+        }
+        return t;
+    }
+public:
+    iterator erase(iterator t) { return cut(t, t.j+1); }
+    iterator erase(iterator l, iterator r) {
+        if (l == r) return l;
+        if (l.i == r.i) return cut(l, r.j);
+        n -= r-l;
+        if (l.j) {
+            auto& v = a[l.i++].v;
+            v.erase(v.begin()+l.j, v.end());
+            a[l.i-1].refresh();
+        }
+        if (r.j) {
+            auto& v = a[r.i].v;
+            v.erase(v.begin(), v.begin()+r.j);
+        }
+        a.erase(a.begin()+l.i, a.begin()+r.i);
+        return {this, l.i, 0};
+    }
+    size_type erase(const T& x) { // 同値な要素をすべて削除し、削除数を返す
+        auto [l, r] = equal_range(x);
+        int old = n;
+        erase(l, r);
+        return old - n;
+    }
+    bool erase_one(const T& x) {
+        auto it = find(x);
+        if (it == end()) return false;
+        erase(it);
+        return true;
+    }
+    T extract(iterator t) { // 要素を取り除き、値を返す
+        T x = std::move(a[t.i].v[t.j]);
+        erase(t);
+        return x;
+    }
+};
+template<std::ranges::input_range R, class C = std::less<>>
+    requires std::indirect_strict_weak_order<C, std::ranges::iterator_t<R>>
+SortedMultiset(R&&, C = {}) -> SortedMultiset<std::ranges::range_value_t<R>, C>;
+template<std::input_iterator I, std::sentinel_for<I> S, class C = std::less<>>
+SortedMultiset(I, S, C = {}) -> SortedMultiset<std::iter_value_t<I>, C>;
