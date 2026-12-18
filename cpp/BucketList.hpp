@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+// https://github.com/tatyam-prime/SortedSet/blob/main/cpp/BucketList.hpp
 template<class T> struct BucketList {
     // 分割しきい値は 8192 / √sizeof(T) を 64 の倍数に切り上げる。
     static constexpr int B = [] {
