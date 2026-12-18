@@ -27,7 +27,7 @@ template<class T> struct BucketList {
     template<class L> struct Iter {
         using value_type = T;
         using difference_type = int;
-        // ++, --, 差は O(1)。任意の位置への移動は最悪 O(バケット数)。
+        // ++, --, 差は O(1)。移動は現在位置から通過するバケット数に比例。
         using iterator_category = std::random_access_iterator_tag;
         L* p{};
         int i{}, b{}, j{}; // 全体の添字，バケット番号，バケット内の添字
@@ -44,7 +44,17 @@ template<class T> struct BucketList {
             --i; --j;
             return *this;
         }
-        Iter& operator+=(int d) { return *this = (i+d == p->n ? p->end() : p->locate(i+d)); }
+        Iter& operator+=(int d) {
+#ifdef DEBUG
+            assert(-i <= d && d <= p->n-i);
+#endif
+            i += d;
+            if (i == p->n) return *this = p->end();
+            j += d;
+            while (j < 0) j += p->len(--b);
+            while (j >= p->len(b)) j -= p->len(b++);
+            return *this;
+        }
         Iter& operator-=(int d) { return *this += -d; }
         Iter operator++(int) { auto t = *this; ++*this; return t; }
         Iter operator--(int) { auto t = *this; --*this; return t; }
@@ -161,17 +171,16 @@ public:
     auto rend(this auto& s) { return std::make_reverse_iterator(s.begin()); }
     auto crbegin() const { return rbegin(); }
     auto crend() const { return rend(); }
-    auto nth(this auto& s, int i) {
-        return 0 <= i && i < s.n ? s.locate(i) : s.end();
-    }
     auto& operator[](this auto& s, int i) { return *s.locate(i); }
     auto& front(this auto& s) { return s.a.front().front().x; }
     auto& back(this auto& s) { return s.a.back().back().x; }
 
-    // 挿入・削除・分割・連結でイテレータと参照が無効になる。
-    // [0, k) を残し、[k, n) を返す。範囲外なら空の列を返す。
-    BucketList split(int k) { return split(nth(k)); }
-    BucketList split(const_iterator pos) {
+private:
+    auto nth(this auto& s, int i) {
+        return i == s.n ? s.end() : s.locate(i);
+    }
+    // pos より前を残し、pos 以降を切り出す。
+    BucketList split_off(const_iterator pos) {
         auto [p, i, b, j] = pos;
 #ifdef DEBUG
         assert(p == this);
@@ -188,6 +197,14 @@ public:
         if (j) glue(b-2), r.glue(0);
         trim();
         return r;
+    }
+public:
+    // 挿入・削除・分割・連結でイテレータと参照が無効になる。
+    // 前半と後半をこの順に返す。
+    std::pair<BucketList, BucketList> split(int k) { return split(nth(k)); }
+    std::pair<BucketList, BucketList> split(const_iterator pos) {
+        auto tail = split_off(pos);
+        return {std::move(*this), std::move(tail)};
     }
     // r を末尾に連結して空にする。自分自身との連結は何もしない。
     void join(BucketList& r) {
@@ -213,8 +230,8 @@ public:
         }
         return {this, i, b, j};
     }
-    T pop() { return pop(n-1); }
-    T pop(int pos) {
+    T extract(const_iterator p) { return extract(p.i); }
+    T extract(int pos) {
         auto [p, i, b, j] = locate(pos);
         auto& v = a[b];
         T x = std::move(v[j].x);
@@ -232,21 +249,20 @@ public:
     iterator insert(const_iterator p, T x) { return insert(p.i, std::move(x)); }
     iterator insert_range(const_iterator pos, std::ranges::input_range auto&& r) {
         BucketList mid(std::forward<decltype(r)>(r));
-        auto tail = split(pos);
+        auto tail = split_off(pos);
         join(mid);
         join(tail);
         return nth(pos.i);
     }
-    iterator erase(int i) {
-        pop(i);
-        return nth(i);
+    iterator erase(const_iterator p) {
+        extract(p);
+        return nth(p.i);
     }
-    iterator erase(const_iterator p) { return erase(p.i); }
     iterator erase(const_iterator l, const_iterator r) {
         if (r.i == n) truncate(l.i);
         else if (l != r) {
-            auto tail = split(r);
-            split(l.i);
+            auto tail = split_off(r);
+            truncate(l.i);
             join(tail);
         }
         return nth(l.i);
@@ -261,30 +277,17 @@ public:
         std::conditional_t<std::same_as<T,U> && std::copy_constructible<T>, T, const U&> key = x;
         return erase_if(s, [&](const T& y) { return y == key; });
     }
-    T extract(const_iterator p) { return pop(p.i); }
     void append(T x) { insert(n, std::move(x)); }
     void push_back(T x) { append(std::move(x)); }
     void push_front(T x) { insert(0, std::move(x)); }
-    void pop_back() { pop(); }
-    void pop_front() { pop(0); }
+    void pop_back() { extract(n-1); }
+    void pop_front() { extract(0); }
     void extend(std::ranges::input_range auto&& r) { join(BucketList(std::forward<decltype(r)>(r))); }
     void append_range(std::ranges::input_range auto&& r) { extend(std::forward<decltype(r)>(r)); }
     void prepend_range(std::ranges::input_range auto&& r) {
         insert_range(begin(), std::forward<decltype(r)>(r));
     }
-    BucketList copy() const { return *this; }
     void clear() { *this = {}; }
-    void reverse() { std::ranges::reverse(*this); }
-    bool contains(const T& x) const { return std::ranges::contains(*this, x); }
-    int count(const T& x) const { return std::ranges::count(*this, x); }
-    int index(const T& x) const {
-        auto it = std::ranges::find(*this, x);
-#ifdef DEBUG
-        assert(it != end());
-#endif
-        return it - begin();
-    }
-    void remove(const T& x) { pop(index(x)); }
     bool operator==(const BucketList& b) const { return std::ranges::equal(*this, b); }
     auto operator<=>(const BucketList& b) const {
         auto cmp = [](const T& x, const T& y) {

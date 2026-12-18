@@ -135,13 +135,13 @@ public:
     const T& front() const { return *begin(); }
     const T& back() const { return *rbegin(); }
     bool operator==(const SortedMultiset& s) const { return std::ranges::equal(*this, s); }
+    const T& operator[](size_type k) const { return *nth(k); }
 
+private:
     iterator nth(size_type k) const {
         if (k >= size()) return end();
         return k < size()/2 ? begin() + int(k) : end() - int(size()-k);
     }
-    const T& operator[](size_type k) const { return *nth(k); }
-private:
     iterator bound(const T& x, auto search) const {
         auto b = search(a, x, cmp, &Bucket::last);
         if (b == a.end()) return end();
@@ -206,7 +206,15 @@ public:
         if constexpr (std::same_as<C,Comp>) { if (this == &src) return; }
         bool by_key = src.size() <= a.size();
         if constexpr (std::same_as<C,Comp> && std::is_empty_v<C>) {
-            if (empty()) { a.swap(src.a); std::swap(n, src.n); return; }
+            if (size() < src.size() && size() <= src.a.size()) {
+                a.swap(src.a);
+                std::swap(n, src.n);
+                // 元の移動先の要素を、同値な要素の先頭に元の順序で入れる。
+                for (auto&& x : src.keys() | std::views::reverse)
+                    put(lower_bound(x), std::move(x));
+                src.clear();
+                return;
+            }
         } else by_key = by_key || !std::ranges::is_sorted(src, cmp);
         if (by_key) {
             for (auto&& x : src.keys()) insert(std::move(x));
@@ -262,7 +270,6 @@ public:
         erase(it);
         return true;
     }
-    friend size_type erase(SortedMultiset& s, const T& x) { return s.erase(x); }
     friend size_type erase_if(SortedMultiset& s, auto pred) {
         auto old = s.size();
         for (auto& b : s.a) {

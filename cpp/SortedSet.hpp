@@ -99,6 +99,16 @@ public:
 
     SortedSet() = default;
     explicit SortedSet(Comp c) : cmp(std::move(c)) {}
+    SortedSet(const SortedSet&) = default;
+    SortedSet(SortedSet&& s) noexcept(std::is_nothrow_move_constructible_v<Comp>)
+        : cmp(std::move(s.cmp)), a(std::move(s.a)), n(std::exchange(s.n, 0)) {}
+    SortedSet& operator=(SortedSet s) noexcept(std::is_nothrow_swappable_v<Comp>) {
+        using std::swap;
+        swap(cmp, s.cmp);
+        a.swap(s.a);
+        std::swap(n, s.n);
+        return *this;
+    }
     template<std::ranges::input_range R> requires (!std::same_as<std::remove_cvref_t<R>, SortedSet>)
     explicit SortedSet(R&& r, Comp c = {}) : cmp(c) {
         auto v = std::ranges::to<V>(std::forward<R>(r));
@@ -127,13 +137,13 @@ public:
     const T& front() const { return *begin(); }
     const T& back() const { return *rbegin(); }
     bool operator==(const SortedSet& s) const { return std::ranges::equal(*this, s); }
+    const T& operator[](size_type k) const { return *nth(k); }
 
+private:
     iterator nth(size_type k) const {
         if (k >= size()) return end();
         return k < size()/2 ? begin() + int(k) : end() - int(size()-k);
     }
-    const T& operator[](size_type k) const { return *nth(k); }
-private:
     iterator bound(const T& x, auto search) const {
         auto b = search(a, x, cmp, &Bucket::last);
         if (b == a.end()) return end();
@@ -154,12 +164,10 @@ public:
     bool contains(const T& x) const { return find(x) != end(); }
     size_type count(const T& x) const { return contains(x); }
 
-    std::pair<iterator, bool> insert(T&& x) {
-        auto t = lower_bound(x);
-        if (t == end()) {
-            if (a.empty()) a.emplace_back();
-            t = {this, int(a.size())-1, int(a.back().v.size())};
-        } else if (!cmp(x, *t)) return {t, false};
+private:
+    iterator put(iterator t, T&& x) {
+        if (a.empty()) a.emplace_back();
+        else if (!t.j && t.i) t.j = std::ssize(a[--t.i].v);
         auto& v = a[t.i].v;
         v.insert(v.begin()+t.j, std::move(x));
         ++n;
@@ -172,11 +180,26 @@ public:
             a[t.i+1].refresh();
             if (t.j >= h) ++t.i, t.j -= h;
         } else a[t.i].refresh();
-        return {t, true};
+        return t;
+    }
+public:
+    std::pair<iterator, bool> insert(T&& x) {
+        auto t = lower_bound(x);
+        if (t != end() && !cmp(x, *t)) return {t, false};
+        return {put(t, std::move(x)), true};
     }
     auto insert(const T& x) { return insert(T(x)); }
+    iterator insert(iterator pos, T x) {
+        if (pos != end() && !cmp(x, *pos))
+            return cmp(*pos, x) ? insert(std::move(x)).first : pos;
+        if (pos != begin()) {
+            auto prev = std::prev(pos);
+            if (!cmp(*prev, x)) return cmp(x, *prev) ? insert(std::move(x)).first : prev;
+        }
+        return put(pos, std::move(x));
+    }
     auto emplace(auto&&... x) { return insert(T(std::forward<decltype(x)>(x)...)); }
-    iterator insert(iterator, T x) { return insert(std::move(x)).first; } // ヒントは無視
+    auto emplace_hint(iterator pos, auto&&... x) { return insert(pos, T(std::forward<decltype(x)>(x)...)); }
     template<std::input_iterator I, std::sentinel_for<I> S>
     void insert(I first, S last) { for (; first != last; ++first) insert(*first); }
     void insert_range(std::ranges::input_range auto&& r) { std::ranges::copy(r, std::inserter(*this, end())); }
@@ -187,13 +210,27 @@ public:
         if (src.empty()) return;
         if constexpr (std::same_as<C,Comp>) { if (this == &src) return; }
         bool by_key = src.size() <= a.size();
+        bool swapped = false;
         if constexpr (std::same_as<C,Comp> && std::is_empty_v<C>) {
-            if (empty()) { a.swap(src.a); std::swap(n, src.n); return; }
-        } else by_key |= std::ranges::adjacent_find(src, std::not_fn(cmp)) != src.end();
+            if (size() < src.size() && size() <= src.a.size()) {
+                a.swap(src.a);
+                std::swap(n, src.n);
+                if (src.empty()) return;
+                swapped = true;
+            }
+        } else by_key = by_key || std::ranges::adjacent_find(src, std::not_fn(cmp)) != src.end();
         V keep;
-        if (by_key) { // 移す側が小さい、または比較順が異なる場合
-            for (auto&& x : src.keys())
-                if (!insert(std::move(x)).second) keep.push_back(std::move(x));
+        if (by_key || swapped) {
+            for (auto&& x : src.keys()) {
+                auto [it, inserted] = insert(std::move(x));
+                if (inserted) continue;
+                if (swapped) { // 同値なら元の移動先の要素を優先する。
+                    auto& b = a[it.i];
+                    std::ranges::swap(x, b.v[it.j]);
+                    b.refresh();
+                }
+                keep.push_back(std::move(x));
+            }
         } else {
             V v;
             v.reserve(size() + src.size());
@@ -246,7 +283,6 @@ public:
         erase(it);
         return 1;
     }
-    friend size_type erase(SortedSet& s, const T& x) { return s.erase(x); }
     friend size_type erase_if(SortedSet& s, auto pred) {
         auto old = s.size();
         for (auto& b : s.a) {
