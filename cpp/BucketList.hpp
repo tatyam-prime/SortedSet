@@ -71,7 +71,12 @@ template<class T> struct BucketList {
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
 private:
-    struct Elem { T x; }; // bool でも要素への参照を返す
+    // bool でも要素への参照を返す。
+    struct Elem {
+        T x;
+        Elem() = default;
+        explicit Elem(std::in_place_t, auto&&... args) : x(std::forward<decltype(args)>(args)...) {}
+    };
     using V = std::vector<Elem>;
     std::vector<V> a;
     int n = 0;
@@ -145,7 +150,7 @@ public:
     BucketList(I first, S last) : BucketList(std::ranges::subrange(std::move(first), last)) {}
     template<std::ranges::input_range R> explicit BucketList(R&& r)
         requires (!std::same_as<std::remove_cvref_t<R>, BucketList>) {
-        auto wrap = [](auto&& x){ return Elem(std::forward<decltype(x)>(x)); };
+        auto wrap = [](auto&& x){ return Elem(std::in_place, std::forward<decltype(x)>(x)); };
         for (auto part : std::forward<R>(r) | std::views::transform(wrap) | std::views::chunk(B/2)) {
             a.push_back(std::ranges::to<V>(part));
             n += a.back().size();
@@ -158,7 +163,7 @@ public:
     int size() const { return n; }
     bool empty() const { return !n; }
     void resize(int m) { resize_impl(m); }
-    void resize(int m, const T& x) { resize_impl(m, Elem{x}); }
+    void resize(int m, const T& x) { resize_impl(m, Elem(std::in_place, x)); }
 
     auto begin(this auto& s) { return Iter{&s, 0, 0, 0}; }
     auto end(this auto& s) {
@@ -218,11 +223,13 @@ public:
     }
     void join(BucketList&& r) { join(r); }
 
-    iterator insert(int pos, T x) {
+    iterator emplace(int pos, auto&&... args) {
         auto [p, i, b, j] = locate<true>(pos);
-        if (n++ == 0) a.emplace_back();
-        auto& v = a[b];
-        v.insert(v.begin()+j, Elem{std::move(x)});
+        V first;
+        auto& v = n ? a[b] : first;
+        v.emplace(v.begin()+j, std::in_place, std::forward<decltype(args)>(args)...);
+        if (!n) a.push_back(std::move(first));
+        ++n;
         if (len(b) == B) {
             auto w = cut(b, B/2);
             a.insert(a.begin()+b+1, std::move(w));
@@ -230,6 +237,13 @@ public:
         }
         return {this, i, b, j};
     }
+    iterator emplace(const_iterator pos, auto&&... args) {
+        return emplace(pos.i, std::forward<decltype(args)>(args)...);
+    }
+    T& emplace_front(auto&&... args) { return *emplace(0, std::forward<decltype(args)>(args)...); }
+    T& emplace_back(auto&&... args) { return *emplace(n, std::forward<decltype(args)>(args)...); }
+    iterator insert(int pos, T x) { return emplace(pos, std::move(x)); }
+    iterator insert(const_iterator pos, T x) { return emplace(pos.i, std::move(x)); }
     T extract(const_iterator p) { return extract(p.i); }
     T extract(int pos) {
         auto [p, i, b, j] = locate(pos);
@@ -246,7 +260,6 @@ public:
         }
         return x;
     }
-    iterator insert(const_iterator p, T x) { return insert(p.i, std::move(x)); }
     iterator insert_range(const_iterator pos, std::ranges::input_range auto&& r) {
         BucketList mid(std::forward<decltype(r)>(r));
         auto tail = split_off(pos);
@@ -277,9 +290,9 @@ public:
         std::conditional_t<std::same_as<T,U> && std::copy_constructible<T>, T, const U&> key = x;
         return erase_if(s, [&](const T& y) { return y == key; });
     }
-    void append(T x) { insert(n, std::move(x)); }
-    void push_back(T x) { append(std::move(x)); }
-    void push_front(T x) { insert(0, std::move(x)); }
+    void append(T x) { emplace_back(std::move(x)); }
+    void push_back(T x) { emplace_back(std::move(x)); }
+    void push_front(T x) { emplace_front(std::move(x)); }
     void pop_back() { extract(n-1); }
     void pop_front() { extract(0); }
     void extend(std::ranges::input_range auto&& r) { join(BucketList(std::forward<decltype(r)>(r))); }

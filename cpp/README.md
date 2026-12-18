@@ -42,9 +42,9 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 
 | 分類 | 関数・演算子 |
 |---|---|
-| [構築・容量](#set-construct) | コンストラクタ、`size`、`empty`、`key_comp`、`value_comp`、`operator==` |
+| [構築・容量](#set-construct) | コンストラクタ、`swap`、`size`、`empty`、`key_comp`、`value_comp`、`operator==` |
 | [イテレータ・要素アクセス](#set-access) | `begin`、`end`、`rbegin`、`rend`、`front`、`back`、`operator[]` |
-| [検索](#set-lookup) | `find`、`contains`、`count`、`lower_bound`、`upper_bound`、`equal_range` |
+| [検索](#set-lookup) | `find`、`contains`、`count`、`lower_bound`、`upper_bound`、`equal_range`、`partition_point` |
 | [挿入](#set-insert) | `insert`、`emplace`、`emplace_hint`、`insert_range` |
 | [削除・取り出し](#set-erase) | `erase`、`erase_one`、`extract`、`clear` |
 | [非メンバ関数](#nonmember-erase-if) | `erase_if` |
@@ -79,6 +79,7 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 | `Set(std::move(s))` | `Set` | `s` からムーブ構築する | $O(1)$ 時間 |
 | `s = t` | `Set&` | `t` をコピー代入し、`s` への参照を返す | $O(N + M)$ 時間 |
 | `s = std::move(t)` | `Set&` | `t` をムーブ代入し、`s` への参照を返す | $O(N)$ 時間 |
+| `s.swap(t)` | `void` | `s` と `t` の要素と比較関数を交換する | $O(1)$ 時間 |
 | `s.size()` | `size_type` | 要素数を返す | $O(1)$ 時間 |
 | `s.empty()` | `bool` | 空なら `true` を返す | $O(1)$ 時間 |
 | `s.key_comp()`, `s.value_comp()` | `Comp` | 比較関数のコピーを返す | $O(1)$ 時間 |
@@ -92,8 +93,7 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 
 > [!WARNING]
 > **挿入・削除・併合により、すべてのイテレータ（`end()` を含む）と要素への参照が無効になり得る。**
-> 削除しなかった要素を指すものも取り直す。`merge` では移動元と移動先の両方が対象となる。
->
+> 削除しなかった要素を指すものも取り直すこと。`merge` や `swap` では移動元と移動先の両方が対象となる。  
 > 挿入・削除の戻り値に含まれるイテレータはそのまま使える。削除しながら走査するときは `it = s.erase(it)` とし、ループのたびに `s.end()` を取得する。
 
 | 式 | 戻り値の型 | 効果 | 計算量 |
@@ -119,11 +119,12 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 | `s.lower_bound(x)` | `iterator` | `!cmp(e, x)` を満たす最初の要素 `e` のイテレータを返す | $O(\log N)$ 時間 |
 | `s.upper_bound(x)` | `iterator` | `cmp(x, e)` を満たす最初の要素 `e` のイテレータを返す | $O(\log N)$ 時間 |
 | `s.equal_range(x)` | `std::pair<iterator, iterator>` | `s.lower_bound(x)` と `s.upper_bound(x)` のペアを返す | $O(\log N)$ 時間 |
+| `s.partition_point(pred)` | `iterator` | `pred(e)` が偽になる最初の要素 `e` のイテレータを返す。先頭から順に判定したとき、一度偽になったら以降も偽であること | $O(\log N)$ 時間 |
 | `s.find(x)` | `iterator` | `x` と同値な最初の要素のイテレータを返す | $O(\log N)$ 時間 |
 | `s.contains(x)` | `bool` | `x` と同値な要素があれば `true` を返す | $O(\log N)$ 時間 |
 | `s.count(x)` | `size_type` | `x` と同値な要素の個数 $M$ を返す | $O(\log N + \frac{M}{\sqrt N})$ 時間 |
 
-`find`、`lower_bound`、`upper_bound` は該当要素がなければ `s.end()` を返す。
+`find`、`lower_bound`、`upper_bound`、`partition_point` は該当要素がなければ `s.end()` を返す。
 
 Python 版の `index()`, `index_right()` は以下のように求められる。イテレータの差を計算するため、いずれも $O(\sqrt N)$ 時間かかる。
 
@@ -212,9 +213,11 @@ int main() {
 template<class T> struct BucketList;
 ```
 
-[構築・要素アクセス](#bucket-access) · [挿入・サイズ変更](#bucket-modifiers) · [分割・連結](#bucket-split) · [削除](#bucket-erase) · [比較](#bucket-compare)
+`BucketList` は，任意位置の挿入・削除が $O(\sqrt{N})$ 時間 (？)[^bucket-complexity] でできる，`std::deque` のようなデータ構造です．`split` / `join` もできるようにしました．
 
-`BucketList` は，任意位置の挿入・削除が $O(\sqrt{N})$ 時間 (？) でできる，`std::deque` のようなデータ構造です．`split` / `join` もできるようにしました．
+[^bucket-complexity]: 分割しきい値 $B$ は要素の型ごとに固定で，1 要素の挿入・削除には $O(B + N/B)$ 時間かかります．$O(\sqrt N)$ 時間は，$B$ が $\sqrt N$ 程度のときの目安です．
+
+[構築・要素アクセス](#bucket-access) · [挿入・サイズ変更](#bucket-modifiers) · [分割・連結](#bucket-split) · [削除](#bucket-erase) · [比較](#bucket-compare)
 
 ```cpp
 #include "BucketList.hpp"
@@ -270,16 +273,15 @@ int main() {
 | `a.crbegin()`, `a.crend()` | `const_reverse_iterator` | 逆順にたどる読み取り専用の始端、終端を返す | $O(1)$ 時間 |
 
 `BucketList a(3, 7)` は `[7, 7, 7]`、`BucketList b{3, 7}` は `[3, 7]` を作る。
-`reference` は `T&`、`const_reference` は `const T&`。間接参照、1 要素の前進・後退、イテレータの差は $O(1)$ 時間。
 
-`it + k` や `it - it2` は現在位置からバケットをたどり、たどったバケット数に比例する時間がかかる。  
+各イテレータは列全体での添字を持つため、`it - it2` は $O(1)$ 時間で求められる。
+`it + k` や `it - k` には、現在位置からたどったバケット数に比例する時間がかかる。
 イテレータは [random_access_iterator](https://cpprefjp.github.io/reference/iterator/random_access_iterator.html) として実装されているが、標準のランダムアクセスイテレータが要求する定数時間は保証されない。
 
 > [!WARNING]
 > **挿入・削除・サイズ変更・分割・連結により、すべてのイテレータ（`end()` を含む）と要素への参照が無効になり得る。**
-> 分割後は、返された 2 つの列からイテレータを取り直す。`a.join(b)` では `a` と `b` の両方が対象となる。
->
-> `a.swap(b)` の後も、両方の列のイテレータを取り直す。
+> 分割後は、返された 2 つの列からイテレータを取り直すこと。`join` や `swap` では両方の列が対象となる。  
+> 挿入・削除の戻り値に含まれるイテレータはそのまま使える。削除しながら走査するときは `it = a.erase(it)` とし、ループのたびに `a.end()` を取得する。
 
 <a id="bucket-modifiers"></a>
 
@@ -290,6 +292,8 @@ int main() {
 | 式 | 戻り値の型 | 効果 | 計算量 |
 |---|---|---|---|
 | `a.insert(i, x)`, `a.insert(pos, x)` | `iterator` | 指定位置の直前に `x` を挿入し、挿入した要素のイテレータを返す | $O(\sqrt N)$ 時間 |
+| `a.emplace(i, args...)`, `a.emplace(pos, args...)` | `iterator` | 指定位置の直前に `args...` から要素を構築し、そのイテレータを返す | $O(\sqrt N)$ 時間 |
+| `a.emplace_front(args...)`, `a.emplace_back(args...)` | `T&` | 先頭、末尾に `args...` から要素を構築し、その要素への参照を返す | $O(\sqrt N)$ 時間 |
 | `a.push_front(x)` | `void` | 先頭に `x` を追加する | $O(\sqrt N)$ 時間 |
 | `a.push_back(x)`, `a.append(x)` | `void` | 末尾に `x` を追加する | $O(\sqrt N)$ 時間 |
 | `a.insert_range(pos, r)` | `iterator` | `pos` の直前に `r` を挿入し、挿入した先頭要素のイテレータを返す。`r` が空なら元の位置を指すイテレータを返す | $O(\sqrt N + M)$ 時間 |
@@ -303,15 +307,11 @@ int main() {
 
 ### split / join
 
-`split` は前半と後半をこの順にペアで返す。分割後の `a` の内容は未規定。
-
 | 式 | 戻り値の型 | 効果 | 計算量 |
 |---|---|---|---|
-| `a.split(k)` | `std::pair<BucketList<T>, BucketList<T>>` | 先頭の $k$ 要素と残りに分ける。$0 \le k \le N$ であること | $O(\sqrt N)$ 時間 |
-| `a.split(pos)` | `std::pair<BucketList<T>, BucketList<T>>` | `pos` より前と `pos` 以降に分ける。 | $O(\sqrt N)$ 時間 |
+| `a.split(k)` | `std::pair<BucketList<T>, BucketList<T>>` | 先頭の $k$ 要素と残りに分ける。分割後 `a` は空になる。 | $O(\sqrt N)$ 時間 |
+| `a.split(pos)` | `std::pair<BucketList<T>, BucketList<T>>` | `pos` より前と `pos` 以降に分ける。分割後 `a` は空になる。 | $O(\sqrt N)$ 時間 |
 | `a.join(b)`, `a.join(std::move(b))` | `void` | `b` の全要素を `a` の末尾に移し、`b` を空にする。`a.join(a)` は何もしない | $O(\sqrt N + \sqrt M)$ 時間 |
-
-`a.split(k)` は `a.split(a.begin() + k)` と同じ位置で分割する。`a.split(0)` では前半が空になり、`a.split(a.size())` では後半が空になる。
 
 <a id="bucket-erase"></a>
 

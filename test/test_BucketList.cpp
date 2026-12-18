@@ -11,6 +11,7 @@ void check_iterator_moves(auto& a) {
         auto start = a.begin() + i, target = a.end() - (a.size()-j);
         auto it = start;
         int d = j-i;
+        assert(target - start == d);
         assert(it + d == target && d + it == target && target - d == it);
         if (j < a.size()) assert(it[d] == a[j]);
         it += d;
@@ -20,7 +21,27 @@ void check_iterator_moves(auto& a) {
     }
 }
 
+void check_emplace() {
+    using Entry = std::pair<int, std::unique_ptr<int>>;
+    BucketList<Entry> a;
+    auto& back = a.emplace_back(3, std::make_unique<int>(30));
+    assert(&back == &a.back() && *back.second == 30);
+    auto& front = a.emplace_front(1, std::make_unique<int>(10));
+    assert(&front == &a.front() && *front.second == 10);
+    auto it = a.emplace(a.cbegin() + 1, 2, std::make_unique<int>(20));
+    assert(it == a.begin() + 1 && *it->second == 20);
+    assert(a[0].first == 1 && a[1].first == 2 && a[2].first == 3);
+
+    BucketList<int> b;
+    for (int i = 0; i < b.B-1; ++i) b.emplace_back(i);
+    // 分割後の右バケットの先頭を指す。
+    auto mid = b.emplace(b.B/2, -1);
+    assert(mid == b.begin() + b.B/2 && *mid == -1 && mid[1] == b.B/2);
+    assert(b.emplace_back() == 0);
+}
+
 int main() {
+    check_emplace();
     BucketList src{10, 20, 30};
     assert(src.begin() + src.size() == src.end());
     using List = BucketList<int>;

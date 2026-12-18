@@ -103,11 +103,14 @@ public:
     SortedSet(SortedSet&& s) noexcept(std::is_nothrow_move_constructible_v<Comp>)
         : cmp(std::move(s.cmp)), a(std::move(s.a)), n(std::exchange(s.n, 0)) {}
     SortedSet& operator=(SortedSet s) noexcept(std::is_nothrow_swappable_v<Comp>) {
+        swap(s);
+        return *this;
+    }
+    void swap(SortedSet& s) noexcept(std::is_nothrow_swappable_v<Comp>) {
         using std::swap;
         swap(cmp, s.cmp);
         a.swap(s.a);
         std::swap(n, s.n);
-        return *this;
     }
     template<std::ranges::input_range R> requires (!std::same_as<std::remove_cvref_t<R>, SortedSet>)
     explicit SortedSet(R&& r, Comp c = {}) : cmp(c) {
@@ -144,14 +147,19 @@ private:
         if (k >= size()) return end();
         return k < size()/2 ? begin() + int(k) : end() - int(size()-k);
     }
-    iterator bound(const T& x, auto search) const {
-        auto b = search(a, x, cmp, &Bucket::last);
-        if (b == a.end()) return end();
-        return {this, int(b-a.begin()), int(search(b->v, x, cmp)-b->v.begin())};
-    }
 public:
-    iterator lower_bound(const T& x) const { return bound(x, std::ranges::lower_bound); }
-    iterator upper_bound(const T& x) const { return bound(x, std::ranges::upper_bound); }
+    iterator partition_point(auto pred) const {
+        auto b = std::ranges::partition_point(a, std::ref(pred), &Bucket::last);
+        if (b == a.end()) return end();
+        auto it = std::ranges::partition_point(b->v, std::ref(pred));
+        return {this, int(b-a.begin()), int(it-b->v.begin())};
+    }
+    iterator lower_bound(const T& x) const {
+        return partition_point([&](const T& e) { return cmp(e, x); });
+    }
+    iterator upper_bound(const T& x) const {
+        return partition_point([&](const T& e) { return !cmp(x, e); });
+    }
     std::pair<iterator, iterator> equal_range(const T& x) const {
         auto l = lower_bound(x), r = l;
         if (r != end() && !cmp(x, *r)) ++r;
