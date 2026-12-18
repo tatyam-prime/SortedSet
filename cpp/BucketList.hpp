@@ -112,7 +112,6 @@ private:
     }
     // 近い側の端からバケットをたどる。挿入は境界の左側に寄せる。
     template<bool Insert = false> auto locate(this auto& s, int i) {
-        if (i < 0) i += s.n ? s.n : Insert;
 #ifdef DEBUG
         assert(0 <= i && i < s.n + Insert);
 #endif
@@ -163,15 +162,14 @@ public:
     auto crbegin() const { return rbegin(); }
     auto crend() const { return rend(); }
     auto nth(this auto& s, int i) {
-        if (i < 0) i += s.n;
-        return i < 0 || i >= s.n ? s.end() : s.locate(i);
+        return 0 <= i && i < s.n ? s.locate(i) : s.end();
     }
     auto& operator[](this auto& s, int i) { return *s.locate(i); }
     auto& front(this auto& s) { return s.a.front().front().x; }
     auto& back(this auto& s) { return s.a.back().back().x; }
 
     // 挿入・削除・分割・連結でイテレータと参照が無効になる。
-    // [0, k) を残し、[k, n) を返す。負の k は末尾から数える。
+    // [0, k) を残し、[k, n) を返す。範囲外なら空の列を返す。
     BucketList split(int k) { return split(nth(k)); }
     BucketList split(const_iterator pos) {
         auto [p, i, b, j] = pos;
@@ -215,7 +213,8 @@ public:
         }
         return {this, i, b, j};
     }
-    T pop(int pos = -1) {
+    T pop() { return pop(n-1); }
+    T pop(int pos) {
         auto [p, i, b, j] = locate(pos);
         auto& v = a[b];
         T x = std::move(v[j].x);
@@ -240,7 +239,7 @@ public:
     }
     iterator erase(int i) {
         pop(i);
-        return nth(i < 0 ? i+n+1 : i);
+        return nth(i);
     }
     iterator erase(const_iterator p) { return erase(p.i); }
     iterator erase(const_iterator l, const_iterator r) {

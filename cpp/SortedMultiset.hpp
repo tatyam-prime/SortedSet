@@ -112,7 +112,7 @@ public:
     template<std::ranges::input_range R> requires (!std::same_as<std::remove_cvref_t<R>, SortedMultiset>)
     explicit SortedMultiset(R&& r, Comp c = {}) : cmp(c) {
         auto v = std::ranges::to<V>(std::forward<R>(r));
-        if (!std::ranges::is_sorted(v, cmp)) std::ranges::stable_sort(v, cmp);
+        if (!std::ranges::is_sorted(v, cmp)) std::ranges::sort(v, cmp);
         build(std::move(v));
     }
     template<std::input_iterator I, std::sentinel_for<I> S>
