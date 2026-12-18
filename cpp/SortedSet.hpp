@@ -246,6 +246,16 @@ public:
         erase(it);
         return 1;
     }
+    friend size_type erase(SortedSet& s, const T& x) { return s.erase(x); }
+    friend size_type erase_if(SortedSet& s, auto pred) {
+        auto old = s.size();
+        for (auto& b : s.a) {
+            s.n -= std::erase_if(b.v, [&](const T& x) { return std::invoke(pred, x); });
+            if (!b.v.empty()) b.refresh();
+        }
+        std::erase_if(s.a, [](const Bucket& b) { return b.v.empty(); });
+        return old - s.size();
+    }
     T extract(iterator t) { // 要素を取り除き、値を返す
         T x = std::move(a[t.i].v[t.j]);
         erase(t);
