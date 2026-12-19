@@ -1,6 +1,6 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -17,8 +17,9 @@
 template<class T, class Comp = std::less<>>
 class SortedSet {
     template<class, class> friend class SortedSet;
-    // バケット数を K とし、max(32, SCALE * K / sizeof(T)) 要素を超えたら二分する。
-    static constexpr std::size_t MIN_LIMIT = 32, SCALE = 4;
+    // 分割しきい値はバケット数に比例させ、下限は 1 KiB 分または 32 要素の大きい方とする。
+    static constexpr std::size_t MIN_LIMIT = std::max<std::size_t>(32, 1024 / sizeof(T));
+    static constexpr std::size_t SCALE = 2;
     using V = std::vector<T>;
     struct Bucket {
         V v;
@@ -31,8 +32,32 @@ class SortedSet {
     };
     [[no_unique_address]] Comp cmp;
     std::vector<Bucket> a;
+    std::vector<int> bit; // バケットごとの要素数を管理する Fenwick Tree
     int n = 0;
 
+    void rebuild_bit() {
+        bit.assign(a.size(), 0);
+        for (int i = 0; i < std::ssize(a); ++i) {
+            bit[i] += std::ssize(a[i].v);
+            int p = i | (i+1);
+            if (p < std::ssize(bit)) bit[p] += bit[i];
+        }
+    }
+    void add_size(int i, int delta) {
+        for (; i < std::ssize(bit); i |= i+1) bit[i] += delta;
+    }
+    // 先頭 i バケットの要素数の合計。
+    int prefix(int i) const {
+        if (i == std::ssize(bit)) return n;
+        int sum = 0;
+        for (; i; i &= i-1) sum += bit[i-1];
+        return sum;
+    }
+    void swap_data(SortedSet& s) noexcept {
+        a.swap(s.a);
+        bit.swap(s.bit);
+        std::swap(n, s.n);
+    }
     void build(V v) {
         a.clear();
         n = std::ssize(v);
@@ -40,6 +65,7 @@ class SortedSet {
         for (auto part : v | std::views::as_rvalue | std::views::chunk(b))
             a.push_back({std::ranges::to<V>(part)});
         for (auto& bucket : a) bucket.refresh();
+        rebuild_bit();
     }
     auto keys() { return a | std::views::transform(&Bucket::v) | std::views::join; }
 public:
@@ -49,7 +75,7 @@ public:
     using value_compare = Comp;
     using size_type = std::size_t;
     using difference_type = int;
-    // ++, --, * は O(1)。ジャンプと差は通過するバケット数に比例。
+    // ++, --, * は O(1)。ジャンプと差は O(log N)。
     struct iterator {
         using value_type = T;
         using difference_type = int;
@@ -76,9 +102,8 @@ public:
         iterator operator++(int) { auto t = *this; ++*this; return t; }
         iterator operator--(int) { auto t = *this; --*this; return t; }
         iterator& operator+=(int k) {
-            j += k;
-            while (j < 0) j += std::ssize(s->a[--i].v);
-            while (i < std::ssize(s->a) && j >= std::ssize(s->a[i].v)) j -= std::ssize(s->a[i++].v);
+            if (i < std::ssize(s->a) && 0 <= j+k && j+k < std::ssize(s->a[i].v)) j += k;
+            else *this = s->nth(s->prefix(i) + j + k);
             return *this;
         }
         iterator& operator-=(int k) { return *this += -k; }
@@ -86,11 +111,8 @@ public:
         iterator operator-(int k) const { return *this + -k; }
         friend iterator operator+(int k, iterator it) { return it += k; }
         int operator-(iterator t) const {
-            if (i < t.i) return -(t - *this);
-            if (i && !t.i && i == std::ssize(s->a)) return s->n - t.j;
-            int d = j - t.j;
-            for (int h = t.i; h < i; ++h) d += std::ssize(s->a[h].v);
-            return d;
+            if (i == t.i) return j - t.j;
+            return s->prefix(i) + j - s->prefix(t.i) - t.j;
         }
     };
     using const_iterator = iterator;
@@ -101,7 +123,7 @@ public:
     explicit SortedSet(Comp c) : cmp(std::move(c)) {}
     SortedSet(const SortedSet&) = default;
     SortedSet(SortedSet&& s) noexcept(std::is_nothrow_move_constructible_v<Comp>)
-        : cmp(std::move(s.cmp)), a(std::move(s.a)), n(std::exchange(s.n, 0)) {}
+        : cmp(std::move(s.cmp)) { swap_data(s); }
     SortedSet& operator=(SortedSet s) noexcept(std::is_nothrow_swappable_v<Comp>) {
         swap(s);
         return *this;
@@ -109,8 +131,7 @@ public:
     void swap(SortedSet& s) noexcept(std::is_nothrow_swappable_v<Comp>) {
         using std::swap;
         swap(cmp, s.cmp);
-        a.swap(s.a);
-        std::swap(n, s.n);
+        swap_data(s);
     }
     template<std::ranges::input_range R> requires (!std::same_as<std::remove_cvref_t<R>, SortedSet>)
     explicit SortedSet(R&& r, Comp c = {}) : cmp(c) {
@@ -126,7 +147,7 @@ public:
 
     size_type size() const { return n; }
     bool empty() const { return !n; }
-    void clear() { a.clear(); n = 0; }
+    void clear() { a.clear(); bit.clear(); n = 0; }
     Comp key_comp() const { return cmp; }
     Comp value_comp() const { return cmp; }
     iterator begin() const { return {this, 0, 0}; }
@@ -145,7 +166,16 @@ public:
 private:
     iterator nth(size_type k) const {
         if (k >= size()) return end();
-        return k < size()/2 ? begin() + int(k) : end() - int(size()-k);
+        // 先頭から合計 k 要素以下のバケットをまとめて飛ばす。
+        int i = 0, j = int(k);
+        for (int d = std::bit_floor(bit.size()); d; d >>= 1) {
+            int next = i + d;
+            if (next <= std::ssize(bit) && bit[next-1] <= j) {
+                j -= bit[next-1];
+                i = next;
+            }
+        }
+        return {this, i, j};
     }
 public:
     iterator partition_point(auto pred) const {
@@ -174,8 +204,10 @@ public:
 
 private:
     iterator put(iterator t, T&& x) {
-        if (a.empty()) a.emplace_back();
-        else if (!t.j && t.i) t.j = std::ssize(a[--t.i].v);
+        if (a.empty()) {
+            a.emplace_back();
+            bit.push_back(0);
+        } else if (!t.j && t.i) t.j = std::ssize(a[--t.i].v);
         auto& v = a[t.i].v;
         v.insert(v.begin()+t.j, std::move(x));
         ++n;
@@ -186,8 +218,12 @@ private:
             a.insert(a.begin()+t.i+1, Bucket{std::move(tail)});
             a[t.i].refresh();
             a[t.i+1].refresh();
+            rebuild_bit();
             if (t.j >= h) ++t.i, t.j -= h;
-        } else a[t.i].refresh();
+        } else {
+            a[t.i].refresh();
+            add_size(t.i, 1);
+        }
         return t;
     }
 public:
@@ -221,8 +257,7 @@ public:
         bool swapped = false;
         if constexpr (std::same_as<C,Comp> && std::is_empty_v<C>) {
             if (size() < src.size() && size() <= src.a.size()) {
-                a.swap(src.a);
-                std::swap(n, src.n);
+                swap_data(src);
                 if (src.empty()) return;
                 swapped = true;
             }
@@ -260,8 +295,11 @@ private:
         auto& v = a[t.i].v;
         v.erase(v.begin()+t.j, v.begin()+stop);
         n -= stop - t.j;
-        if (v.empty()) a.erase(a.begin()+t.i);
-        else {
+        if (v.empty()) {
+            a.erase(a.begin()+t.i);
+            rebuild_bit();
+        } else {
+            add_size(t.i, t.j-stop);
             a[t.i].refresh();
             if (t.j == std::ssize(v)) ++t.i, t.j = 0;
         }
@@ -272,6 +310,11 @@ public:
     iterator erase(iterator l, iterator r) {
         if (l == r) return l;
         if (l.i == r.i) return cut(l, r.j);
+        // 隣接するバケットなら、間に丸ごと削除するバケットはない。
+        if (l.i+1 == r.i) {
+            if (r.j) cut({this, r.i, 0}, r.j);
+            return cut(l, std::ssize(a[l.i].v));
+        }
         n -= r-l;
         if (l.j) {
             auto& v = a[l.i++].v;
@@ -283,6 +326,7 @@ public:
             v.erase(v.begin(), v.begin()+r.j);
         }
         a.erase(a.begin()+l.i, a.begin()+r.i);
+        rebuild_bit();
         return {this, l.i, 0};
     }
     size_type erase(const T& x) {
@@ -298,6 +342,7 @@ public:
             if (!b.v.empty()) b.refresh();
         }
         std::erase_if(s.a, [](const Bucket& b) { return b.v.empty(); });
+        s.rebuild_bit();
         return old - s.size();
     }
     T extract(iterator t) { // 要素を取り除き、値を返す

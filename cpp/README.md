@@ -63,7 +63,9 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 
 ### 計算量とイテレータの無効化
 
-ソート済みの列をバケットに分けて管理する。以下で $\sqrt N$ を含む計算量は、バケット数と各バケットの要素数がともに $\sqrt N$ 程度のときの目安。削除時には空になったバケットだけを取り除くため、大量に削除した後などは偏りが残り、最悪 $O(N)$ 時間かかることがある。
+ソート済みの列をバケットに分け、各バケットの要素数を Fenwick Tree で管理する。バケットが分割されたときや空になって取り除かれたときは、バケット数に比例する時間で Fenwick Tree を作り直す。
+
+以下で $\sqrt N$ を含む計算量は、バケット数と各バケットの要素数がともに $\sqrt N$ 程度のときの目安。削除時には空になったバケットだけを取り除くため、大量に削除した後などは偏りが残り、最悪 $O(N)$ 時間かかることがある。
 
 <a id="set-construct"></a>
 
@@ -103,9 +105,9 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 | `s.rbegin()`, `s.rend()` | `reverse_iterator` | 逆順にたどる始端、終端を返す | $O(1)$ 時間 |
 | `s.crbegin()`, `s.crend()` | `const_reverse_iterator` | `s.rbegin()`, `s.rend()` と同じ | $O(1)$ 時間 |
 | `s.front()`, `s.back()` | `const T&` | 先頭、末尾の要素への参照を返す。空でないこと | $O(1)$ 時間 |
-| `s[k]` | `const T&` | `k` 番目の要素への参照を返す。$0 \le k < N$ であること。 | $O(\frac{\min(k, N - k)}{\sqrt N})$ 時間（近い側の端からバケットをたどる） |
+| `s[k]` | `const T&` | `k` 番目の要素への参照を返す。$0 \le k < N$ であること | $O(\log N)$ 時間 |
 
-`it + k` や `it - it2` は現在位置からバケットをたどり、たどったバケット数に比例する時間がかかる。  
+`++it`、`--it` は $O(1)$ 時間。`it + k`、`it - k`、`it - it2` は $O(\log N)$ 時間。
 イテレータは [random_access_iterator](https://cpprefjp.github.io/reference/iterator/random_access_iterator.html) として実装されているが、標準のランダムアクセスイテレータが要求する定数時間は保証されない。
 
 <a id="set-lookup"></a>
@@ -122,11 +124,11 @@ template<class T, class Comp = std::less<>> class SortedMultiset;
 | `s.partition_point(pred)` | `iterator` | `pred(e)` が偽になる最初の要素 `e` のイテレータを返す。先頭から順に判定したとき、一度偽になったら以降も偽であること | $O(\log N)$ 時間 |
 | `s.find(x)` | `iterator` | `x` と同値な最初の要素のイテレータを返す | $O(\log N)$ 時間 |
 | `s.contains(x)` | `bool` | `x` と同値な要素があれば `true` を返す | $O(\log N)$ 時間 |
-| `s.count(x)` | `size_type` | `x` と同値な要素の個数 $M$ を返す | $O(\log N + \frac{M}{\sqrt N})$ 時間 |
+| `s.count(x)` | `size_type` | `x` と同値な要素の個数を返す | $O(\log N)$ 時間 |
 
 `find`、`lower_bound`、`upper_bound`、`partition_point` は該当要素がなければ `s.end()` を返す。
 
-Python 版の `index()`, `index_right()` は以下のように求められる。イテレータの差を計算するため、いずれも $O(\sqrt N)$ 時間かかる。
+Python 版の `index()`, `index_right()` に相当する操作は、いずれも $O(\log N)$ 時間で行える。
 
 ```cpp
 int lt = s.lower_bound(x) - s.begin();  // x 未満の要素数
