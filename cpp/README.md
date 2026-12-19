@@ -6,8 +6,6 @@
 | [`SortedMultiset`](#sorted) | 重複を許す順序付き多重集合 | [SortedMultiset.hpp](SortedMultiset.hpp) |
 | [`BucketList`](#bucketlist) | 任意の位置で挿入・削除・分割・連結ができる列 | [BucketList.hpp](BucketList.hpp) |
 
-どのクラスも `a[k]` で先頭から `k` 番目（0 始まり）の要素を参照できる。`SortedSet` と `SortedMultiset` では、デフォルトで小さい順に並ぶ。
-
 ## 使用例
 
 ```cpp
